@@ -5,13 +5,7 @@ on:
   push:
     branches:
       - main
-    paths-ignore:
-      - "docs/**"
-      - "**/*.md"
   pull_request:
-    paths-ignore:
-      - "docs/**"
-      - "**/*.md"
 
 permissions:
   contents: read
@@ -150,3 +144,40 @@ jobs:
         run: python -m pip install nox==${{ env.NOX_VERSION }}
       - name: Integration tests
         run: nox -s integration
+
+  # Single required check for branch protection: Gate fails when any covered
+  # job fails, is cancelled, or is skipped. Renaming or adding jobs only
+  # means updating this needs list. 'integration' stays out of it: it is
+  # skipped by design on GitHub-hosted runners.
+  gate:
+    name: Gate
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    needs:
+      - lint
+      - test
+      - build
+      - install-smoke
+    if: always()
+    steps:
+      - name: Fail when any required job did not succeed
+        env:
+          LINT_RESULT: ${{ needs.lint.result }}
+          TEST_RESULT: ${{ needs.test.result }}
+          BUILD_RESULT: ${{ needs.build.result }}
+          INSTALL_SMOKE_RESULT: ${{ needs.install-smoke.result }}
+        run: |
+          failed=0
+          for spec in \
+            "lint:$LINT_RESULT" \
+            "test:$TEST_RESULT" \
+            "build:$BUILD_RESULT" \
+            "install-smoke:$INSTALL_SMOKE_RESULT"; do
+            job="${spec%%:*}"
+            result="${spec#*:}"
+            if [ "$result" != success ]; then
+              echo "Job '$job' ended with result '$result'"
+              failed=1
+            fi
+          done
+          exit "$failed"
